@@ -1,0 +1,155 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Quỷ Bí Mobile Reader</title>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.4.120/pdf.min.js"></script>
+    <style>
+        :root { --hako: #36a189; --bg: #f0f0f0; }
+        body { font-family: sans-serif; background: var(--bg); margin: 0; padding-bottom: 120px; touch-action: manipulation; }
+        
+        /* Giao diện Header gọn nhẹ cho mobile */
+        header { background: #2c3e50; color: white; padding: 10px; text-align: center; font-size: 14px; position: sticky; top: 0; z-index: 100; }
+        
+        .upload-section { background: #fff; padding: 15px; text-align: center; border-bottom: 1px solid #ddd; }
+        #fileInput { font-size: 14px; width: 100%; }
+
+        .container { width: 95%; margin: 10px auto; background: white; padding: 20px; box-sizing: border-box; border-radius: 8px; min-height: 70vh; }
+        
+        .content p { font-size: 18px; line-height: 1.6; margin-bottom: 15px; padding: 8px; border-radius: 5px; transition: 0.2s; color: #333; }
+        
+        /* Highlight cực rõ cho mobile */
+        .reading { background: #fff9c4 !important; border-left: 4px solid #fbc02d; font-weight: 500; }
+
+        /* Thanh điều khiển to, dễ bấm bằng ngón cái */
+        .controls { position: fixed; bottom: 0; left: 0; right: 0; background: #fff; border-top: 2px solid var(--hako); padding: 10px; display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 8px; box-shadow: 0 -5px 15px rgba(0,0,0,0.1); }
+        
+        button { padding: 12px 5px; border: none; border-radius: 5px; font-weight: bold; font-size: 13px; cursor: pointer; }
+        .btn-main { background: var(--hako); color: white; grid-column: span 3; font-size: 16px; padding: 15px; }
+        .btn-sub { background: #eee; color: #333; }
+        .btn-stop { background: #ff4757; color: white; }
+
+        #pageInfo { text-align: center; grid-column: span 3; font-size: 12px; color: #666; margin-top: 5px; }
+        select { grid-column: span 2; padding: 8px; border-radius: 5px; border: 1px solid #ccc; }
+    </style>
+</head>
+<body>
+
+<header>QUỶ BÍ CHI CHỦ - TRÌNH ĐỌC PDF</header>
+
+<div class="upload-section">
+    <input type="file" id="fileInput" accept="application/pdf">
+</div>
+
+<div class="container">
+    <div id="viewer" class="content">
+        <p style="text-align: center; color: #888;">Nhấn nút chọn file PDF để bắt đầu...</p>
+    </div>
+</div>
+
+<div class="controls">
+    <button class="btn-main" id="startBtn">▶ BẮT ĐẦU ĐỌC</button>
+    <button class="btn-stop" id="stopBtn">⏹ DỪNG</button>
+    <button class="btn-sub" id="prevBtn">« TRANG TRƯỚC</button>
+    <button class="btn-sub" id="nextBtn">TRANG SAU »</button>
+    
+    <select id="voiceSelect"></select>
+    <input type="range" id="rate" min="0.8" max="2" value="1.2" step="0.1">
+    
+    <div id="pageInfo">Chưa có tệp</div>
+</div>
+
+<script>
+    pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.4.120/pdf.worker.min.js';
+
+    const synth = window.speechSynthesis;
+    let pdfDoc = null;
+    let currentPage = 1;
+    let isReading = false;
+
+    // Load giọng đọc (Xử lý riêng cho Mobile)
+    function loadVoices() {
+        const voices = synth.getVoices();
+        const select = document.getElementById('voiceSelect');
+        select.innerHTML = voices.map(v => `<option value="${v.name}">${v.name}</option>`).join('');
+    }
+    window.speechSynthesis.onvoiceschanged = loadVoices;
+    loadVoices();
+
+    // Đọc file PDF
+    document.getElementById('fileInput').onchange = async (e) => {
+        const file = e.target.files[0];
+        if (!file) return;
+        const reader = new FileReader();
+        reader.onload = async function() {
+            const typedarray = new Uint8Array(this.result);
+            pdfDoc = await pdfjsLib.getDocument(typedarray).promise;
+            renderPage(1);
+        };
+        reader.readAsArrayBuffer(file);
+    };
+
+    async function renderPage(num) {
+        currentPage = num;
+        document.getElementById('pageInfo').innerText = `Trang ${num} / ${pdfDoc.numPages}`;
+        const page = await pdfDoc.getPage(num);
+        const textContent = await page.getTextContent();
+        const lines = [];
+        let lastY, text = "";
+
+        textContent.items.forEach(item => {
+            if (lastY != item.transform[5] && lastY !== undefined) {
+                lines.push(text); text = "";
+            }
+            text += item.str + " ";
+            lastY = item.transform[5];
+        });
+        lines.push(text);
+
+        document.getElementById('viewer').innerHTML = lines.map(l => l.trim() ? `<p>${l}</p>` : '').join('');
+        window.scrollTo(0, 0);
+    }
+
+    function speakLine(index) {
+        const paragraphs = document.querySelectorAll('#viewer p');
+        if (index >= paragraphs.length || !isReading) {
+            if (index >= paragraphs.length && isReading && currentPage < pdfDoc.numPages) {
+                renderPage(currentPage + 1).then(() => speakLine(0));
+            }
+            return;
+        }
+
+        paragraphs.forEach(p => p.classList.remove('reading'));
+        const p = paragraphs[index];
+        p.classList.add('reading');
+        
+        // Cuộn mượt mà trên mobile
+        p.scrollIntoView({ behavior: 'smooth', block: 'center' });
+
+        const utterance = new SpeechSynthesisUtterance(p.innerText);
+        const voices = synth.getVoices();
+        utterance.voice = voices.find(v => v.name === document.getElementById('voiceSelect').value);
+        utterance.rate = document.getElementById('rate').value;
+
+        utterance.onend = () => { if(isReading) speakLine(index + 1); };
+        synth.speak(utterance);
+    }
+
+    document.getElementById('startBtn').onclick = () => {
+        isReading = true;
+        synth.cancel();
+        speakLine(0);
+    };
+
+    document.getElementById('stopBtn').onclick = () => {
+        isReading = false;
+        synth.cancel();
+        document.querySelectorAll('#viewer p').forEach(p => p.classList.remove('reading'));
+    };
+
+    document.getElementById('nextBtn').onclick = () => { if(currentPage < pdfDoc.numPages) renderPage(currentPage+1); };
+    document.getElementById('prevBtn').onclick = () => { if(currentPage > 1) renderPage(currentPage-1); };
+</script>
+</body>
+</html>
